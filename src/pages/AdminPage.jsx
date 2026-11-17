@@ -3,7 +3,6 @@ import { generateClient } from "aws-amplify/api";
 import { MapContainer, TileLayer, Marker, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import AdminPointPanel from "../components/AdminPointPanel.jsx";
 
 import { getStore } from "../graphql/queries";
 import { updateStore, createStore } from "../graphql/mutations";
@@ -92,8 +91,6 @@ function AdminPage({ signOut }) {
   const [menuItems, setMenuItems] = useState([]);
   const [scheduleItems, setScheduleItems] = useState([]);
   const [statusMessage, setStatusMessage] = useState(null);
-  const [showQR, setShowQR] = useState(false);
-
   const clientRef = useRef(null);
   if (!clientRef.current) {
     clientRef.current = generateClient();
@@ -764,66 +761,7 @@ function AdminPage({ signOut }) {
           🗓️ 予定編集
         </button>
 
-        <button
-          onClick={() => setShowQR(true)}
-          style={{
-            padding: "12px 20px",
-            background: "#8e44ad",
-            color: "white",
-            border: "none",
-            borderRadius: "10px",
-            fontWeight: "bold",
-            fontSize: "1rem",
-          }}
-        >
-          🍠 QRコード
-        </button>
       </div>
-
-      {showQR && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.4)",
-            zIndex: 2000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div
-            style={{
-              background: "#fffaf2",
-              borderRadius: 15,
-              padding: 24,
-              minWidth: 320,
-              maxWidth: 500,
-              width: "90%",
-              maxHeight: "85vh",
-              overflowY: "auto",
-            }}
-          >
-            <AdminPointPanel />
-
-            <div style={{ textAlign: "center", marginTop: 16 }}>
-              <button
-                onClick={() => setShowQR(false)}
-                style={{
-                  padding: "10px 30px",
-                  background: "#e6ecf1",
-                  color: "#444",
-                  border: "none",
-                  borderRadius: 8,
-                  fontWeight: "bold",
-                }}
-              >
-                閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <MapContainer
         center={myPos}
