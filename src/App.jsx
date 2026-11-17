@@ -5,7 +5,6 @@ import AdminSignup from "./pages/AdminSignup.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import AdminPage from "./pages/AdminPage.jsx";
 import CustomerPage from "./pages/CustomerPage.jsx";
-import PointCard from "./components/PointCard.jsx";
 import { messaging, onMessage } from "./firebase.js";
 
 /** --------------------------------------------------------------------------
@@ -17,7 +16,7 @@ function LaunchSplash() {
       position: "fixed", inset: 0, zIndex: 99999, background: "#fdf5e6",
       display: "flex", alignItems: "center", justifyContent: "center",
     }}>
-      <img src="/splash.png" alt="どんなとき芋" style={{ width: "min(88vw, 420px)", height: "auto", objectFit: "contain" }} />
+      <img src="/splash.png" alt="ほっとり芋" style={{ width: "min(88vw, 420px)", height: "auto", objectFit: "contain" }} />
     </div>
   );
 }
@@ -55,7 +54,7 @@ export default function App() {
       console.log("📩 フォアグラウンド通知:", payload);
       const notif = payload.notification || {};
       const data = payload.data || {};
-      const title = notif.title || data.title || "どんなとき芋";
+      const title = notif.title || data.title || "ほっとり芋";
       const body = notif.body || data.body || "";
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.ready

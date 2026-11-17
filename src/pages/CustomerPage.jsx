@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { generateClient } from "aws-amplify/api";
-import { Authenticator } from "@aws-amplify/ui-react";
 import "@aws-amplify/ui-react/styles.css";
 
 import { getStore } from "../graphql/queries";
@@ -15,16 +14,8 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Bell, BellOff } from "lucide-react";
 
-import PointCard from "../components/PointCard.jsx";
-import { messaging, getToken, onMessage } from "../firebase.js";
-
-// Firebase コンソール > プロジェクト設定 > Cloud Messaging > ウェブプッシュ証明書 の鍵ペア
-const FCM_VAPID_KEY = "BN2AwI13slGtx56om9P68uGilFCIkb8B82yHzKIPYsTD8YLc2N9OdDhTF0W7LhvoShJQr0xaaaieCSOEt30bRso";
-const AWS_API_URL = "https://f4gs0fq9vh.execute-api.ap-northeast-1.amazonaws.com/v1/tokens";
 const AI_GENERATOR_URL = "https://ih62xeb603.execute-api.ap-northeast-1.amazonaws.com/generate";
-const SEND_NOTIFICATION_URL = "https://f4gs0fq9vh.execute-api.ap-northeast-1.amazonaws.com/v1/notify";
 const VAN_ID = "KEI-VAN-001";
 const CONFIG_ID = "GLOBAL-CONFIG";
 
@@ -50,25 +41,6 @@ const ON_UPDATE_CONFIG = /* GraphQL */ `
   }
 `;
 
-const CREATE_USER_SUBSCRIPTION = /* GraphQL */ `
-  mutation CreateUserSubscription($input: CreateUserSubscriptionInput!) {
-    createUserSubscription(input: $input) {
-      id
-      userId
-      subscription
-      userLat
-      userLng
-    }
-  }
-`;
-
-const DELETE_USER_SUBSCRIPTION = /* GraphQL */ `
-  mutation DeleteUserSubscription($input: DeleteUserSubscriptionInput!) {
-    deleteUserSubscription(input: $input) {
-      id
-    }
-  }
-`;
 
 
 
@@ -201,15 +173,10 @@ export default function CustomerPage() {
   const [vanPos, setVanPos] = useState(null);
   const [vanHistory, setVanHistory] = useState([]);
   const [userPos, setUserPos] = useState(null);
-  const [isGeofenceOn, setIsGeofenceOn] = useState(false);
-  const [userSubscriptionId, setUserSubscriptionId] = useState(null);
   const [showMenu, setShowMenu] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
-  const [showMyPage, setShowMyPage] = useState(false);
   const [weatherPhrase, setWeatherPhrase] = useState("");
   const [config, setConfig] = useState({ menu: [], schedule: [] });
-  const [showNotifyInfo, setShowNotifyInfo] = useState(false);
-  const [notifyStatus, setNotifyStatus] = useState(null);
 
   // iOS Safari (非PWA) のときホーム画面追加バナーを表示
   const isIOSSafari = /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -218,278 +185,7 @@ export default function CustomerPage() {
 
   const lastToggleAtRef = useRef(0);
   const isMountedRef = useRef(true);
-  const userSubscriptionIdRef = useRef(null);
-  const notifyTimerRef = useRef(null);
-  const fcmTokenRef = useRef(null);
 
-  // UserTokens + ジオフェンス削除ヘルパー（通知OFF時に呼ぶ）
-  const deleteGeofenceToken = (token) => {
-    if (!token) return;
-    fetch(AWS_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ delete: true, token }),
-    }).catch(() => {});
-  };
-
-  // マウント時: 常にOFFから始める。前回のDynamoDB登録エントリを削除する
-  useEffect(() => {
-    const savedId = localStorage.getItem("fcmSubscriptionId");
-    localStorage.removeItem("fcmSubscriptionId");
-    if (savedId) {
-      client
-        .graphql({ query: DELETE_USER_SUBSCRIPTION, variables: { input: { id: savedId } }, authMode: "apiKey" })
-        .catch(() => {});
-    }
-    // UserTokens + ジオフェンスのクリーンアップ（前回セッション分）
-    const savedToken = localStorage.getItem("fcmToken");
-    localStorage.removeItem("fcmToken");
-    if (savedToken) deleteGeofenceToken(savedToken);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    userSubscriptionIdRef.current = userSubscriptionId;
-    if (userSubscriptionId) {
-      localStorage.setItem("fcmSubscriptionId", userSubscriptionId);
-    } else {
-      localStorage.removeItem("fcmSubscriptionId");
-    }
-  }, [userSubscriptionId]);
-
-  // 通知OFF共通処理（フォアグラウンド・バックグラウンド・クリック開き，すべてここを通る）
-  const turnOffNotification = () => {
-    const subId = userSubscriptionIdRef.current;
-    const token = fcmTokenRef.current;
-    setIsGeofenceOn(false);
-    setUserSubscriptionId(null);
-    fcmTokenRef.current = null;
-    localStorage.removeItem("fcmToken");
-    if (subId) {
-      client
-        .graphql({
-          query: DELETE_USER_SUBSCRIPTION,
-          variables: { input: { id: subId } },
-          authMode: "apiKey",
-        })
-        .catch(() => {});
-    }
-    deleteGeofenceToken(token);
-  };
-
-  // フォアグラウンドで通知を受信したら通知OFFにする
-  useEffect(() => {
-    const unsubscribe = onMessage(messaging, () => turnOffNotification());
-    return () => unsubscribe();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // バックグラウンド遯履時に SW から通知を受けた場合
-  useEffect(() => {
-    let bc;
-    try {
-      bc = new BroadcastChannel("fcm-push-received");
-      bc.onmessage = () => turnOffNotification();
-    } catch (e) {}
-    return () => bc?.close();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 通知タップでアプリが開いた場合（?notified=1）
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("notified") === "1") {
-      window.history.replaceState({}, "", window.location.pathname);
-      turnOffNotification();
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleNotifyButtonPress = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    toggleGeofence();
-  };
-
-  const toggleGeofence = async () => {
-    if (isGeofenceOn) {
-      const subId = userSubscriptionIdRef.current;
-      const token = fcmTokenRef.current;
-      setIsGeofenceOn(false);
-      setUserSubscriptionId(null);
-      fcmTokenRef.current = null;
-      localStorage.removeItem("fcmToken");
-      setNotifyStatus("通知OFFにしたバイ！");
-      setTimeout(() => setNotifyStatus(null), 2000);
-      if (subId) {
-        client
-          .graphql({
-            query: DELETE_USER_SUBSCRIPTION,
-            variables: { input: { id: subId } },
-            authMode: "apiKey",
-          })
-          .catch(() => {});
-      }
-      // UserTokens + ジオフェンスを削除（通知OFFの確実な解除）
-      deleteGeofenceToken(token);
-      return;
-    }
-
-    if (!("Notification" in window)) {
-      // iOS Safari (ブラウザ) または古い iOS の場合
-      const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-      const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
-      if (isIOS && !isStandalone) {
-        setNotifyStatus("iPhoneで通知を受け取るには、Safariの「共有」ボタン →「ホーム画面に追加」してアプリとして開いてね！");
-        setTimeout(() => setNotifyStatus(null), 6000);
-      } else {
-        setNotifyStatus("このブラウザは通知機能に対応してないバイ...");
-        setTimeout(() => setNotifyStatus(null), 3000);
-      }
-      return;
-    }
-
-    try {
-      const now = Date.now();
-      if (now - lastToggleAtRef.current < 500) return;
-      lastToggleAtRef.current = now;
-
-      // 1. ボタン押下と同時にガイドを表示
-      setIsGeofenceOn(true);
-      setShowNotifyInfo(true);
-
-      const permission = await Notification.requestPermission();
-
-      if (permission !== "granted") {
-        setIsGeofenceOn(false);
-        setShowNotifyInfo(false);
-        clearTimeout(notifyTimerRef.current);
-        if (permission === "denied") {
-          setNotifyStatus("通知がブロックされてるバイ！ブラウザの設定から許可してね！");
-        } else {
-          setNotifyStatus("通知を許可してもらわないとONにできんバイ...");
-        }
-        notifyTimerRef.current = setTimeout(() => setNotifyStatus(null), 3000);
-        return;
-      }
-
-      // 2. 裏で非同期にFCMトークン取得・保存
-      // firebase-messaging-sw.js を明示的に登録・取得（sw.js との混同を防ぐ）
-      // getRegistration の引数はスクリプトパスではなくスコープURL
-      let reg = await navigator.serviceWorker.getRegistration("/");
-      if (!reg || !reg.active?.scriptURL?.includes("firebase-messaging-sw.js")) {
-        reg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
-      }
-      // アクティブになるまで待つ
-      if (reg.installing || reg.waiting) {
-        await new Promise((resolve) => {
-          const worker = reg.installing || reg.waiting;
-          worker.addEventListener("statechange", function onState() {
-            if (worker.state === "activated") {
-              worker.removeEventListener("statechange", onState);
-              resolve();
-            }
-          });
-        });
-      }
-
-      const fcmToken = await getToken(messaging, {
-        vapidKey: FCM_VAPID_KEY,
-        serviceWorkerRegistration: reg,
-      });
-
-      if (!fcmToken) {
-        setIsGeofenceOn(false);
-        setShowNotifyInfo(false);
-        clearTimeout(notifyTimerRef.current);
-        setNotifyStatus("通知の準備に失敗したバイ...もう一回試してみて！");
-        notifyTimerRef.current = setTimeout(() => setNotifyStatus(null), 3000);
-        return;
-      }
-
-      console.log("FCMトークン取得成功:", fcmToken);
-
-      // トークンをrefとlocalStorageに保存（OFF時のクリーンアップ用）
-      fcmTokenRef.current = fcmToken;
-      localStorage.setItem("fcmToken", fcmToken);
-
-      const gpsPos = await new Promise((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-          () => resolve({ lat: userPos?.lat ?? null, lng: userPos?.lng ?? null }),
-          { enableHighAccuracy: true, timeout: 10000 },
-        );
-      });
-
-      await fetch(AWS_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lat: gpsPos.lat,
-          lng: gpsPos.lng,
-          token: fcmToken,
-        }),
-      });
-      console.log("あなたの周り1kmに柵を張ったバイ！");
-
-      const currentLat = gpsPos.lat;
-      const currentLng = gpsPos.lng;
-      const guestUserId = `guest-${Date.now()}`;
-
-      const response = await client.graphql({
-        query: CREATE_USER_SUBSCRIPTION,
-        variables: {
-          input: {
-            userId: guestUserId,
-            subscription: fcmToken,
-            userLat: currentLat,
-            userLng: currentLng,
-          },
-        },
-        authMode: "apiKey",
-      });
-
-      if (response?.data?.createUserSubscription?.id) {
-        setUserSubscriptionId(response.data.createUserSubscription.id);
-      }
-
-      // 4. バンが既に圏内にいる場合は即時通知（FCM経由）
-      if (vanPos?.lat && vanPos?.lng && vanPos?.isOperating && gpsPos?.lat && gpsPos?.lng) {
-        const dist = getDistance(gpsPos.lat, gpsPos.lng, vanPos.lat, vanPos.lng);
-        if (dist <= 1000) {
-          fetch(SEND_NOTIFICATION_URL, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ single_token: fcmToken }),
-          }).catch(() => {});
-        }
-      }
-
-      // 3. 完了（ガイドは既に表示済みなので何もしない）
-    } catch (err) {
-      console.error("通知許可エラー:", err);
-      setIsGeofenceOn(false);
-      setShowNotifyInfo(false);
-      clearTimeout(notifyTimerRef.current);
-      setNotifyStatus("通知の設定に失敗したバイ...時間をおいてもう一回試してみて！");
-      notifyTimerRef.current = setTimeout(() => setNotifyStatus(null), 3000);
-    }
-  };
-
-  const getDistance = (lat1, lon1, lat2, lon2) => {
-    const R = 6371000;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLon / 2) *
-        Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-  };
 
   useEffect(() => {
     if (vanPos && vanPos.lat && vanPos.lng && vanPos.isOperating) {
@@ -647,66 +343,66 @@ export default function CustomerPage() {
 
     const basePhrases = {
       rain: [
-        "雨でもほくほく！傘さして焼き芋どうぞバイ！",
-        "雨の日はな、暖かい焼き芋が最高よ！心も体も温まるぞ！",
-        "濡れた傘を置いて、ほかほか焼き芋をほおばりや！",
-        "雨音を聞きながら焼き芋…これが粋ってもんじゃ！",
-        "悪天候も吹っ飛ばす！焼き芋の力バイ！",
+        "雨やけどほくほく焼き芋あるよ～！傘さして来てね♪",
+        "雨の日こそ焼き芋やん！あったかいけん食べてって！",
+        "ぬれないようにおいで～！焼き芋待っとるよ！",
+        "雨音聞きながら焼き芋…最高やん？",
+        "悪天候なんてへっちゃら！焼き芋の力でぽかぽかやよ！",
       ],
       snow: [
-        "雪の日こそ焼き芋日和バイ！手も心もあったまるよ！",
-        "雪化粧の中、熱々の焼き芋…天国じゃ！",
-        "寒い…そんな時は焼き芋に限るバイ！指先までぬくぬくよ！",
-        "雪見焼き芋…情緒があるな〜",
-        "白い雪と金色の焼き芋のコントラスト…美しいぞ！",
+        "雪やー！こんな日こそ焼き芋日和やん！",
+        "雪の中でも焼き芋焼いとるよ～！来てくれたら嬉しいな♪",
+        "寒いけん焼き芋で指先まで温めてっちゃ！",
+        "雪見焼き芋…なんか情緒あるよね～",
+        "白い雪に甘い香り…絶対来てみて！",
       ],
       cold: [
-        `今日は${!isNaN(t) ? t : "--"}℃、ほかほか焼き芋がしみるバイ！`,
-        `${!isNaN(t) ? t : "--"}℃…こりゃ焼き芋の季節だな！指が凍りそうな時はこれよ！`,
-        `${!isNaN(t) ? t : "--"}℃でな、焼き芋の暖かさが何倍にも感じられるんじゃ！`,
-        `寒々${!isNaN(t) ? t : "--"}℃…焼き芋がこんなに恋しいことがあるかね！`,
-        `${!isNaN(t) ? t : "--"}℃の冷たい空気と焼き芋の温もり…最高のコンビバイ！`,
+        `今日${!isNaN(t) ? t : "--"}℃やって！焼き芋でぽかぽかになってっちゃ♪`,
+        `${!isNaN(t) ? t : "--"}℃は焼き芋の季節やん！絶対おいで！`,
+        `${!isNaN(t) ? t : "--"}℃やけどね、焼き芋握ったら天国やよ！`,
+        `寒っ！${!isNaN(t) ? t : "--"}℃！こんな日は焼き芋しかないやん！`,
+        `${!isNaN(t) ? t : "--"}℃の空気と焼き芋の温もり…最高やん♪`,
       ],
       hot: [
-        `今日は${!isNaN(t) ? t : "--"}℃、冷たい飲み物と焼き芋の甘さが最高バイ！`,
-        `${!isNaN(t) ? t : "--"}℃じゃな…焼き芋の甘さが一層引き立つぞ！`,
-        `暑い日だからこそ、甘い焼き芋が欲しくなるんよ！${!isNaN(t) ? t : "--"}℃でもうまいバイ！`,
-        `${!isNaN(t) ? t : "--"}℃…焼き芋の自然な甘さが体にしみるのう！`,
-        `残暑厳しい${!isNaN(t) ? t : "--"}℃…焼き芋で英気を養おうぜ！`,
+        `今日${!isNaN(t) ? t : "--"}℃あるって！焼き芋の甘さがしみるよ～！`,
+        `${!isNaN(t) ? t : "--"}℃でも焼き芋うまいやん！甘さ引き立つんよね`,
+        `暑い日にも焼き芋！${!isNaN(t) ? t : "--"}℃なんて関係なかよ！`,
+        `${!isNaN(t) ? t : "--"}℃！でも焼き芋の自然な甘さは別格やん？`,
+        `残暑の${!isNaN(t) ? t : "--"}℃…焼き芋で元気チャージしてっちゃ！`,
       ],
       normal: [
-        `今日は${weatherText}、甘くてねっとり焼き芋できちょるバイ！`,
-        `${weatherText}の中、焼き芋を焼いちょるがね！いい香りがするぞ！`,
-        `${weatherText}か…焼き芋日和じゃな！来てみりゃあ〜！`,
-        `今日も焼き芋の季節バイ！${weatherText}だからこそ、ほかほかが最高！`,
-        `${weatherText}…やっぱり焼き芋に限るな！文句なしよ！`,
-        "んぁ〜、今日も焼き芋おいしくできちょる！食べてきんねえ！",
-        "焼き芋の甘さと香ばしさ…これが人生の楽しみよ！",
-        "毎日焼き芋焼いちょるけど、飽きることなんてないんじゃ！",
+        `今日は${weatherText}♪ 甘くてねっとりした焼き芋できとるよ！`,
+        `${weatherText}の中で焼き芋焼いとるよ～！いい香りしとるから来てね！`,
+        `${weatherText}かあ…焼き芋日和やん！来てみて～！`,
+        `今日も焼き芋の季節やよ！${weatherText}やけどほかほか最高やん！`,
+        `${weatherText}の日も焼き芋！もう最高しかないやん！`,
+        "今日も焼き芋おいしそうに焼けとるよ！食べにおいで♪",
+        "焼き芋の甘さと香ばしさ…やっぱりこれが一番やん！",
+        "毎日焼いとるけど飽きることないんよね～！来てね！",
       ],
     };
 
     const addOns = {
-      rain: ["足元気をつけて来んね。", "湯気までごちそうじゃ。", "体の芯から温まるぞ。"],
-      snow: ["手袋のままでも香りでわかるぞ。", "白い景色に甘い香りが映えるのう。", "帰り道までぽかぽかバイ。"],
-      cold: ["手がかじかむ前にどうぞ。", "猫舌でもゆっくり楽しめるぞ。", "今日みたいな寒さにぴったりじゃ。"],
-      hot: ["塩気のあるおやつと相性抜群じゃ。", "甘さで元気チャージしていきんしゃい。", "暑さに負けん体づくりバイ。"],
-      normal: ["一本食べたら笑顔になるぞ。", "香りだけでも幸せじゃろ？", "おみやげにも人気バイ。"],
+      rain: ["足元気をつけてきてね。", "湯気もごちそうやよ。", "体の芯から温まれるよ。"],
+      snow: ["手袋したままでも香りでわかるよ。", "白い景色に甘い香り、映えるやん。", "帰り道もぽかぽかやよ。"],
+      cold: ["かじかむ前においでね。", "猫舌でもゆっくり楽しめるよ。", "こんな寒さにぴったりやん。"],
+      hot: ["塩気のあるおやつと相性ばっちりやよ。", "甘さで元気チャージしてっちゃ！", "暑さに負けんようにね！"],
+      normal: ["一本食べたら笑顔になれるよ。", "香りだけでも幸せやん？", "おみやげにも人気やよ♪"],
     };
 
     const openers = [
-      "おーい、聞いておくれ！",
-      "へい、いらっしゃい！",
-      "今日の焼き上がり情報じゃ！",
-      "通りすがりさん、注目バイ！",
-      "ほかほか速報じゃ〜！",
+      "ねえねえ聞いて！",
+      "いらっしゃい！",
+      "焼き上がり情報やよ！",
+      "通りすがりのあなた、注目！",
+      "ほかほか速報だよ～！",
     ];
 
     const closers = [
-      "待っとるけんね！",
-      "気軽に声かけてな！",
-      "今日もええ芋、焼けちょるよ！",
-      "売り切れ前にどうぞバイ！",
+      "待っとるよ！",
+      "気軽に声かけてね！",
+      "今日もええ芋焼けとるよ！",
+      "売り切れる前においでね！",
     ];
 
     let bucket = "normal";
@@ -723,11 +419,12 @@ export default function CustomerPage() {
   };
 
   const fetchWeatherPhrase = async () => {
-    setWeatherPhrase("おじさん考え中じゃ...");
+    setWeatherPhrase("考え中やよ...");
 
     try {
+      // 北九州市（福岡県）の天気
       const weatherRes = await fetch(
-        `https://weather.tsukumijima.net/api/forecast/city/440020?cache=${Date.now()}`,
+        `https://weather.tsukumijima.net/api/forecast/city/400040?cache=${Date.now()}`,
       );
       const wData = await weatherRes.json();
       const telop = wData?.forecasts?.[0]?.telop ?? "晴れ";
@@ -747,7 +444,7 @@ export default function CustomerPage() {
         setWeatherPhrase(buildWeatherMessage(telop, temp));
       }
     } catch (err) {
-      setWeatherPhrase("おっと、通信がよくなかみたいじゃ。焼き芋は熱々バイ！");
+      setWeatherPhrase("通信よくなかったみたい。でも焼き芋は熱々やよ！");
     }
   };
 
@@ -760,27 +457,6 @@ export default function CustomerPage() {
         backgroundColor: "#fdf5e6",
       }}
     >
-      {notifyStatus && (
-        <div
-          style={{
-            position: "fixed",
-            top: 20,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 9999999,
-            background: "#333",
-            color: "#fff",
-            padding: "10px 24px",
-            borderRadius: 20,
-            fontSize: "0.95rem",
-            fontWeight: "bold",
-            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
-          }}
-        >
-          {notifyStatus}
-        </div>
-      )}
-
       {showIOSBanner && (
         <div
           style={{
@@ -810,73 +486,6 @@ export default function CustomerPage() {
       <div
         style={{
           position: "absolute",
-          top: "10px",
-          right: "10px",
-          zIndex: 999999,
-          textAlign: "center",
-          pointerEvents: "auto",
-          padding: "10px",
-        }}
-      >
-        <button
-          type="button"
-          onTouchEnd={(e) => {
-            e.currentTarget.style.transform = "scale(1)";
-            handleNotifyButtonPress(e);
-          }}
-          onClick={handleNotifyButtonPress}
-          onTouchStart={(e) => {
-            e.currentTarget.style.transform = "scale(0.85)";
-          }}
-          onTouchCancel={(e) => {
-            e.currentTarget.style.transform = "scale(1)";
-          }}
-          style={{
-            width: "70px",
-            height: "70px",
-            borderRadius: "50%",
-            background: isGeofenceOn ? "#ff7e5f" : "#ffffff",
-            border: isGeofenceOn ? "5px solid #fff" : "5px solid #d35400",
-            boxShadow: isGeofenceOn
-              ? "0 6px 20px rgba(255,126,95,0.6), 0 0 0 3px rgba(255,126,95,0.3)"
-              : "0 6px 20px rgba(211,84,0,0.5), 0 0 0 3px rgba(211,84,0,0.2)",
-            fontSize: "1.8rem",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            transition: "all 0.2s ease-out",
-            touchAction: "manipulation",
-            userSelect: "none",
-            WebkitTapHighlightColor: "transparent",
-            transform: "scale(1)",
-          }}
-        >
-          {isGeofenceOn ? (
-            <Bell size={30} color="#ffffff" strokeWidth={3} />
-          ) : (
-            <BellOff size={30} color="#d35400" strokeWidth={3} />
-          )}
-        </button>
-
-        <div
-          style={{
-            background: "rgba(0,0,0,0.7)",
-            color: "#fff",
-            fontSize: "0.65rem",
-            padding: "3px 8px",
-            borderRadius: "12px",
-            marginTop: "6px",
-            fontWeight: "bold",
-          }}
-        >
-          {isGeofenceOn ? "通知ON" : "通知OFF"}
-        </div>
-      </div>
-
-      <div
-        style={{
-          position: "absolute",
           top: "15px",
           left: "15px",
           zIndex: 1000,
@@ -896,7 +505,7 @@ export default function CustomerPage() {
             letterSpacing: "1px",
           }}
         >
-          🍠 どんなとき芋 巡り店
+          🍠 ほっとり芋 巡り店
         </h1>
 
         <div
@@ -940,12 +549,6 @@ export default function CustomerPage() {
             color: "#2980b9",
             action: () => setShowCalendar(true),
           },
-          {
-            label: "MY POINT",
-            icon: "✨",
-            color: "#8e44ad",
-            action: () => setShowMyPage(true),
-          },
         ].map((btn, i) => (
           <button
             key={i}
@@ -980,7 +583,7 @@ export default function CustomerPage() {
       </div>
 
       <MapContainer
-        center={[33.321, 130.941]}
+        center={[33.883, 130.879]}
         zoom={15}
         style={{ height: "100%", width: "100%", zIndex: 0 }}
         zoomControl={false}
@@ -1025,7 +628,7 @@ export default function CustomerPage() {
           >
             <Popup>
               <div style={{ textAlign: "center", padding: "5px" }}>
-                <strong style={{ color: "#9913b7" }}>どんなとき芋 巡り店</strong>
+                <strong style={{ color: "#9913b7" }}>ほっとり芋 巡り店</strong>
                 <br />
                 <hr />
                 <p
@@ -1035,107 +638,13 @@ export default function CustomerPage() {
                     fontWeight: "bold",
                   }}
                 >
-                  {weatherPhrase || "ほっこり焼けちょるバイ！"}
+                  {weatherPhrase || "ほっとり焼けとるよ！"}
                 </p>
               </div>
             </Popup>
           </Marker>
         )}
       </MapContainer>
-
-      {showNotifyInfo && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.45)",
-            zIndex: 3000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "16px",
-          }}
-          onClick={() => setShowNotifyInfo(false)}
-        >
-          <div
-            style={{
-              width: "min(80vw, 320px)",
-              background: "#fffaf2",
-              borderRadius: "20px",
-              padding: "24px 20px",
-              boxShadow: "0 12px 30px rgba(0,0,0,0.25)",
-              border: "4px solid #ff7e5f",
-              textAlign: "center",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              style={{
-                fontSize: "1.2rem",
-                fontWeight: "bold",
-                color: "#ff7e5f",
-                marginBottom: "12px",
-              }}
-            >
-              通知ONになったバイ！
-            </div>
-
-            <div style={{ fontSize: "1rem", color: "#333", marginBottom: "16px" }}>
-              焼きいも屋さんが近く(1km圏内)に来たら
-              <br />
-              通知でお知らせするけんね！
-            </div>
-
-            <div
-              style={{
-                background: "#fff8f0",
-                border: "2px solid #ffcc88",
-                borderRadius: "12px",
-                padding: "12px 14px",
-                marginBottom: "20px",
-                textAlign: "left",
-                fontSize: "0.88rem",
-                color: "#555",
-                lineHeight: "1.7",
-              }}
-            >
-              <div style={{ fontWeight: "bold", marginBottom: "6px", fontSize: "0.9rem", color: "#333" }}>
-                【通知を届かせるためのお願い】
-              </div>
-              <div style={{ marginBottom: "6px" }}>
-                <span style={{ color: "#27ae60", fontWeight: "bold" }}>🙆 これなら届くバイ！</span>
-                <br />
-                ・別のアプリを使いよってもOK！
-                <br />
-                ・画面を真っ暗（スリープ）にしてもOK！
-              </div>
-              <div>
-                <span style={{ color: "#e74c3c", fontWeight: "bold" }}>🙅 これだと届かんバイ…</span>
-                <br />
-                ・アプリを上にスワイプして
-                <br />
-                　「完全に終了」させること
-              </div>
-            </div>
-
-            <button
-              onClick={() => setShowNotifyInfo(false)}
-              style={{
-                background: "#ff7e5f",
-                color: "#fff",
-                border: "none",
-                borderRadius: 10,
-                padding: "12px 48px",
-                fontSize: "1.1rem",
-                fontWeight: "bold",
-                cursor: "pointer",
-              }}
-            >
-              OK！
-            </button>
-          </div>
-        </div>
-      )}
 
       {showMenu && (
         <Modal
@@ -1231,42 +740,6 @@ export default function CustomerPage() {
         />
       )}
 
-      {showMyPage && (
-        <div
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            width: "100%",
-            height: "100%",
-            background: "white",
-            zIndex: 3000,
-            overflowY: "auto",
-            padding: "20px",
-          }}
-        >
-          <button
-            onClick={() => setShowMyPage(false)}
-            style={{
-              marginBottom: "20px",
-              background: "#666",
-              color: "#fff",
-              border: "none",
-              borderRadius: "8px",
-              padding: "10px 16px",
-              cursor: "pointer",
-            }}
-          >
-            ← 戻る
-          </button>
-
-          <Authenticator>
-            {({ signOut, user }) => (
-              <PointCard user={user} signOut={signOut} />
-            )}
-          </Authenticator>
-        </div>
-      )}
     </div>
   );
 }

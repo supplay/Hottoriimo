@@ -1,6 +1,6 @@
 {
-  "short_name": "芋・管理",
-  "name": "どんなとき芋 管理画面",
+  "short_name": "ほっとり芋・管理",
+  "name": "ほっとり芋 管理画面",
   "icons": [
     {
       "src": "/icon-512.png",
@@ -20,7 +20,7 @@
   "orientation": "portrait",
   "background_color": "#2c3e50",
   "theme_color": "#2c3e50",
-  "description": "どんなとき芋 巡り店 管理者専用アプリ",
+  "description": "ほっとり芋 巡り店 管理者専用アプリ",
   "lang": "ja",
   "splash_pages": null,
   "screenshots": [

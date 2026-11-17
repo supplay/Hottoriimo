@@ -88,7 +88,7 @@ async function syncTracker(id, lat, lng, isOperating, forceEnter = false) {
 function AdminPage({ signOut }) {
   const [editType, setEditType] = useState(null);
   const [isTracking, setIsTracking] = useState(false);
-  const [myPos, setMyPos] = useState([33.321, 130.941]);
+  const [myPos, setMyPos] = useState([33.883, 130.879]);
   const [menuItems, setMenuItems] = useState([]);
   const [scheduleItems, setScheduleItems] = useState([]);
   const [statusMessage, setStatusMessage] = useState(null);
@@ -274,7 +274,7 @@ function AdminPage({ signOut }) {
         isSendingStoreUpdateRef.current = true;
         const input = {
           id: VAN_ID,
-          name: "どんなとき芋",
+          name: "ほっとり芋",
           lat,
           lng,
           isOperating: true,
@@ -323,7 +323,7 @@ function AdminPage({ signOut }) {
 
         const input = {
           id: VAN_ID,
-          name: "どんなとき芋",
+          name: "ほっとり芋",
           lat,
           lng,
           isOperating: true,

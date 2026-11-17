@@ -1,6 +1,6 @@
 {
-  "short_name": "どんなとき芋",
-  "name": "どんなとき芋 巡り店",
+  "short_name": "ほっとり芋",
+  "name": "ほっとり芋 巡り店",
   "icons": [
     {
       "src": "icon-192.png",
@@ -26,7 +26,7 @@
   "orientation": "portrait",
   "background_color": "#fdf5e6",  
   "theme_color": "#d35400",
-  "description": "どんなとき芋 巡り店　現在地",
+  "description": "ほっとり芋 巡り店　現在地",
   "lang": "ja",
 "splash_pages": null,
 "screenshots": [
