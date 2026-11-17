@@ -17,6 +17,10 @@ import "leaflet/dist/leaflet.css";
 
 const AI_GENERATOR_URL = "https://ih62xeb603.execute-api.ap-northeast-1.amazonaws.com/generate";
 const VAN_ID = "KEI-VAN-001";
+
+// Googleカレンダー設定（.envに VITE_GOOGLE_CALENDAR_ID と VITE_GOOGLE_API_KEY を設定）
+const GCAL_ID = import.meta.env.VITE_GOOGLE_CALENDAR_ID || "";
+const GCAL_API_KEY = import.meta.env.VITE_GOOGLE_API_KEY || "";
 const CONFIG_ID = "GLOBAL-CONFIG";
 
 const GET_CONFIG = /* GraphQL */ `
@@ -175,6 +179,8 @@ export default function CustomerPage() {
   const [userPos, setUserPos] = useState(null);
   const [showMenu, setShowMenu] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
+  const [gcalEvents, setGcalEvents] = useState([]);
+  const [gcalLoading, setGcalLoading] = useState(false);
   const [weatherPhrase, setWeatherPhrase] = useState("");
   const [config, setConfig] = useState({ menu: [], schedule: [] });
 
@@ -418,6 +424,35 @@ export default function CustomerPage() {
     return msg;
   };
 
+  const fetchGcalEvents = async () => {
+    if (!GCAL_ID || !GCAL_API_KEY) {
+      setGcalEvents([]);
+      return;
+    }
+    setGcalLoading(true);
+    try {
+      const now = new Date().toISOString();
+      const future = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString(); // 60日先まで
+      const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(GCAL_ID)}/events?key=${GCAL_API_KEY}&timeMin=${now}&timeMax=${future}&singleEvents=true&orderBy=startTime&maxResults=20`;
+      const res = await fetch(url);
+      const data = await res.json();
+      const events = (data.items || []).map((ev) => ({
+        id: ev.id,
+        title: ev.summary || "",
+        date: ev.start?.date || ev.start?.dateTime?.slice(0, 10) || "",
+        time: ev.start?.dateTime
+          ? new Date(ev.start.dateTime).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })
+          : null,
+        place: ev.location || ev.description || "",
+      }));
+      setGcalEvents(events);
+    } catch {
+      setGcalEvents([]);
+    } finally {
+      setGcalLoading(false);
+    }
+  };
+
   const fetchWeatherPhrase = async () => {
     setWeatherPhrase("考え中やよ...");
 
@@ -544,10 +579,10 @@ export default function CustomerPage() {
             action: () => setShowMenu(true),
           },
           {
-            label: "EVENT",
+            label: "出店情報",
             icon: "🗓️",
             color: "#2980b9",
-            action: () => setShowCalendar(true),
+            action: () => { setShowCalendar(true); fetchGcalEvents(); },
           },
         ].map((btn, i) => (
           <button
@@ -693,46 +728,47 @@ export default function CustomerPage() {
 
       {showCalendar && (
         <Modal
-          title="出店予定"
-          color="#91D370"
+          title="🗓️ 出店情報"
+          color="#2980b9"
           onClose={() => setShowCalendar(false)}
           content={
             <div>
-              {config.schedule.length > 0 ? (
-                config.schedule.map((item, idx) => (
+              {gcalLoading ? (
+                <p style={{ textAlign: "center", color: "#999", padding: "20px 0" }}>
+                  読み込み中...
+                </p>
+              ) : !GCAL_ID || !GCAL_API_KEY ? (
+                <p style={{ textAlign: "center", color: "#bbb", padding: "20px 0", fontSize: "0.9rem" }}>
+                  カレンダー設定準備中です
+                </p>
+              ) : gcalEvents.length > 0 ? (
+                gcalEvents.map((ev) => (
                   <div
-                    key={idx}
+                    key={ev.id}
                     style={{
                       padding: "12px",
                       marginBottom: "10px",
-                      background: "#f8f9fa",
-                      borderRadius: "8px",
-                      borderLeft: "4px solid #91D370",
+                      background: "#f0f6ff",
+                      borderRadius: "10px",
+                      borderLeft: "4px solid #2980b9",
                     }}
                   >
-                    <div
-                      style={{
-                        fontSize: "0.9rem",
-                        color: "#666",
-                        marginBottom: "4px",
-                      }}
-                    >
-                      📅 {item.date}
+                    <div style={{ fontSize: "0.85rem", color: "#2980b9", fontWeight: "bold", marginBottom: "4px" }}>
+                      📅 {ev.date}{ev.time ? ` ${ev.time}〜` : ""}
                     </div>
-                    <div
-                      style={{
-                        fontSize: "1.1rem",
-                        fontWeight: "600",
-                        color: "#333",
-                      }}
-                    >
-                      📍 {item.place}
+                    <div style={{ fontSize: "1.05rem", fontWeight: "700", color: "#222", marginBottom: ev.place ? "4px" : 0 }}>
+                      {ev.title}
                     </div>
+                    {ev.place && (
+                      <div style={{ fontSize: "0.9rem", color: "#555" }}>
+                        📍 {ev.place}
+                      </div>
+                    )}
                   </div>
                 ))
               ) : (
-                <p style={{ textAlign: "center", color: "#999" }}>
-                  イベント出店募集中！
+                <p style={{ textAlign: "center", color: "#999", padding: "20px 0" }}>
+                  出店予定はまだないよ！
                 </p>
               )}
             </div>

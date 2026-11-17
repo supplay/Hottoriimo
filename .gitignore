@@ -96,3 +96,8 @@ amplifytools.xcconfig
 #amplify-do-not-edit-end
 =======
 >>>>>>> main
+
+# 環境変数（APIキー等）
+.env
+.env.local
+.env.*.local
