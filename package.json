@@ -1,5 +1,5 @@
 {
-  "name": "donnatokiimo_map",
+  "name": "hottoriimo",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -12,21 +12,16 @@
   },
   "dependencies": {
     "@aws-amplify/ui-react": "^6.15.1",
-    "@aws-sdk/client-bedrock-runtime": "^3.992.0",
-    "@aws-sdk/client-location": "^3.996.0",
     "aws-amplify": "^6.16.2",
-    "firebase": "^12.11.0",
-    "html5-qrcode": "^2.3.8",
     "leaflet": "^1.9.4",
-    "lucide-react": "^0.567.0",
-    "qrcode.react": "^4.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-leaflet": "^5.0.0",
-    "react-router-dom": "^7.13.0",
-    "web-push": "^3.6.7"
+    "react-router-dom": "^7.13.0"
   },
   "devDependencies": {
+    "@aws-amplify/backend": "^1.15.0",
+    "@aws-amplify/backend-cli": "^1.6.0",
     "@eslint/js": "^9.39.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
