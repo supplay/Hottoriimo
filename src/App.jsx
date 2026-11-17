@@ -41,14 +41,15 @@ export default function App() {
         <Routes>
           <Route path="/" element={<CustomerPage />} />
           <Route
-            path="/kanri_aki"
+            path="/kanri_aya"
             element={
               <Authenticator hideSignUp={true}>
                 {({ signOut }) => <AdminPage signOut={signOut} />}
               </Authenticator>
             }
           />
-          <Route path="/admin/*" element={<Navigate to="/kanri_aki" replace />} />
+          <Route path="/admin/*" element={<Navigate to="/kanri_aya" replace />} />
+          <Route path="/kanri_aki" element={<Navigate to="/kanri_aya" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
