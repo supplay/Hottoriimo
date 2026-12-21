@@ -19,8 +19,6 @@ function MapFollow({ pos }) {
 
 const VAN_ID = "KEI-VAN-001";
 const CONFIG_ID = "GLOBAL-CONFIG";
-const TRACKER_SYNC_URL = "https://72flap745ckwg2dk7by7rvlqmm0rvupv.lambda-url.ap-northeast-1.on.aws/";
-
 const GET_CONFIG = /* GraphQL */ `
   query GetConfig($id: ID!) {
     getConfig(id: $id) {
@@ -62,28 +60,6 @@ const sweetPotatoIcon = L.divIcon({
   popupAnchor: [0, -18],
 });
 
-async function syncTracker(id, lat, lng, isOperating, forceEnter = false) {
-  try {
-    await fetch(TRACKER_SYNC_URL, {
-      method: "POST",
-      mode: "no-cors",
-      keepalive: true,
-      headers: {
-        "Content-Type": "text/plain;charset=UTF-8",
-      },
-      body: JSON.stringify({
-        id,
-        lat,
-        lng,
-        isOperating,
-        forceEnter,
-      }),
-    });
-  } catch (err) {
-    console.error("Tracker同期エラー:", err);
-  }
-}
-
 function AdminPage({ signOut }) {
   const [editType, setEditType] = useState(null);
   const [isTracking, setIsTracking] = useState(false);
@@ -91,17 +67,13 @@ function AdminPage({ signOut }) {
   const [menuItems, setMenuItems] = useState([]);
   const [scheduleItems, setScheduleItems] = useState([]);
   const [statusMessage, setStatusMessage] = useState(null);
-  const clientRef = useRef(null);
-  if (!clientRef.current) {
-    clientRef.current = generateClient();
-  }
-  const client = clientRef.current;
-
-  const watchIdRef = useRef(null);
-  const lastStoreUpdateAtRef = useRef(0);
-  const isSendingStoreUpdateRef = useRef(false);
-  const trackingErrorShownRef = useRef(false);
-  const isFirstPositionRef = useRef(true);
+  const [client] = useState(() => generateClient());
+  const session = useRef(null);
+  const pending = useRef(Promise.resolve());
+  const [stopping, setStopping] = useState(false);
+  const [stopFailed, setStopFailed] = useState(false);
+  const [remoteOpen, setRemoteOpen] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState("");
 
   useEffect(() => {
     const manifestTag = document.querySelector('link[rel="manifest"]');
@@ -146,12 +118,12 @@ function AdminPage({ signOut }) {
         });
 
         const store = res?.data?.getStore;
-        if (!cancelled && store) {
+        if (!cancelled && store && !session.current) {
           if (typeof store.lat === "number" && typeof store.lng === "number") {
             setMyPos([store.lat, store.lng]);
           }
           if (store.isOperating) {
-            setIsTracking(true);
+            setRemoteOpen(true);
           }
         }
       } catch (e) {
@@ -186,7 +158,7 @@ function AdminPage({ signOut }) {
       });
       setStatusMessage("保存したバイ！");
       setEditType(null);
-    } catch (e) {
+    } catch {
       try {
         await client.graphql({
           query: CREATE_CONFIG,
@@ -205,190 +177,104 @@ function AdminPage({ signOut }) {
   };
 
   const stopTracking = async () => {
-    // 1. 先にUIを即座に更新
-    if (watchIdRef.current != null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-
-    setIsTracking(false);
-    isSendingStoreUpdateRef.current = false;
-    setStatusMessage("営業停止中バイ...");
-
-    // 2. 裏で非同期にサーバー更新
+    session.current?.dispose();
+    session.current = null;
+    setStopping(true);
+    setGpsStatus("");
     try {
-      await client.graphql({
-        query: updateStore,
-        variables: {
-          input: {
-            id: VAN_ID,
-            isOperating: false,
-          },
-        },
-        authMode: "userPool",
-      });
-      await syncTracker(VAN_ID, myPos[0], myPos[1], false);
-      setStatusMessage("営業停止を保存したバイ");
-    } catch (err) {
-      console.error("営業停止保存エラー:", err);
-      setStatusMessage("営業停止の保存に失敗したバイ...");
-    } finally {
-      setTimeout(() => setStatusMessage(null), 2000);
-    }
-  };
-
-  const startTracking = async () => {
-    if (!navigator.geolocation) {
-      alert("この端末では位置情報が使えんバイ。");
-      return;
-    }
-
-    if ("Notification" in window && Notification.permission === "default") {
-      try {
-        await Notification.requestPermission();
-      } catch (e) {
-        console.log("通知許可スキップ", e);
+      // 送信中の営業開始が、終了の保存を追い越さないようにする。
+      await pending.current;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await client.graphql({
+            query: updateStore,
+            variables: { input: { id: VAN_ID, isOperating: false, lat: null, lng: null } },
+            authMode: "userPool",
+          });
+          break;
+        } catch (error) {
+          if (attempt >= 2) throw error;
+          await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+        }
       }
+      setRemoteOpen(false);
+      setStopFailed(false);
+      return true;
+    } catch (error) {
+      console.error("営業停止保存エラー", error);
+      setStopFailed(true);
+      return false;
+    } finally {
+      setIsTracking(false);
+      setStopping(false);
     }
-
-    trackingErrorShownRef.current = false;
-    isFirstPositionRef.current = true;
-    // 1. 先にUIを即座に更新（体感速度アップ）
-    setIsTracking(true);
-    setStatusMessage("営業開始バイ！位置情報を取得中...");
-    setTimeout(() => setStatusMessage(null), 2000);
-
-    // 2a. 即座にキャッシュ位置を取得してforceEnterを送信（GPS冷起動待ちを回避）
-    //     enableHighAccuracy:false + maximumAge:60000 = キャッシュ位置を即時返す
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setMyPos([lat, lng]);
-        // watchPosition側がforceEnterを重複送信しないよう先にフラグを落とす
-        isFirstPositionRef.current = false;
-        lastStoreUpdateAtRef.current = Date.now();
-        isSendingStoreUpdateRef.current = true;
-        const input = {
-          id: VAN_ID,
-          name: "ほっとり芋",
-          lat,
-          lng,
-          isOperating: true,
-        };
-        try {
-          await client.graphql({
-            query: updateStore,
-            variables: { input },
-            authMode: "userPool",
-          });
-          await syncTracker(VAN_ID, lat, lng, true, true); // forceEnter=true
-          console.log("営業開始: キャッシュ位置を即時送信したバイ！（forceEnter）");
-        } catch (err) {
-          console.error("即時位置送信エラー:", err);
-          // 失敗した場合はwatchPositionにforceEnterを任せる
-          isFirstPositionRef.current = true;
-        } finally {
-          isSendingStoreUpdateRef.current = false;
-        }
-      },
-      (err) => {
-        // キャッシュ位置取得失敗 → watchPositionが代わりにforceEnterする（fallback）
-        console.warn("即時位置取得失敗、watchPositionに委任:", err);
-      },
-      { enableHighAccuracy: false, maximumAge: 60000, timeout: 5000 },
-    );
-
-    // 2b. 継続的な高精度GPS追跡（watchPosition）
-    const watchId = navigator.geolocation.watchPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-
-        setMyPos([lat, lng]);
-
-        const now = Date.now();
-        if (
-          now - lastStoreUpdateAtRef.current < 20000 ||
-          isSendingStoreUpdateRef.current
-        ) {
-          return;
-        }
-
-        lastStoreUpdateAtRef.current = now;
-        isSendingStoreUpdateRef.current = true;
-
-        const input = {
-          id: VAN_ID,
-          name: "ほっとり芋",
-          lat,
-          lng,
-          isOperating: true,
-        };
-
-        try {
-          await client.graphql({
-            query: updateStore,
-            variables: { input },
-            authMode: "userPool",
-          });
-          const shouldForceEnter = isFirstPositionRef.current;
-          isFirstPositionRef.current = false;
-          await syncTracker(VAN_ID, lat, lng, true, shouldForceEnter);
-          console.log("店主位置を更新したバイ！" + (shouldForceEnter ? "（forceEnter）" : ""));
-        } catch (err) {
-          try {
-            await client.graphql({
-              query: createStore,
-              variables: { input },
-              authMode: "userPool",
-            });
-            const shouldForceEnter = isFirstPositionRef.current;
-            isFirstPositionRef.current = false;
-            await syncTracker(VAN_ID, lat, lng, true, shouldForceEnter);
-            console.log("Storeを新規作成したバイ！");
-          } catch (createErr) {
-            console.error("Store更新/作成エラー:", createErr);
-          }
-        } finally {
-          isSendingStoreUpdateRef.current = false;
-        }
-      },
-      (error) => {
-        if (error?.code === 3) {
-          // タイムアウトは一時的なもの。watchPosition は継続する
-          console.warn("位置取得タイムアウト（リトライ中）:", error);
-          return;
-        }
-        console.error("位置取得エラー:", error);
-
-        if (error?.code === 1 && !trackingErrorShownRef.current) {
-          trackingErrorShownRef.current = true;
-          alert("位置情報の権限がOFFです。設定で位置情報を許可してください。");
-        }
-
-        if (error?.code === 1) {
-          stopTracking();
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 10000,
-        timeout: 15000,
-      },
-    );
-
-    watchIdRef.current = watchId;
   };
 
-  useEffect(() => {
-    return () => {
-      if (watchIdRef.current != null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
+  const startTracking = () => {
+    if (!navigator.geolocation) return alert("位置情報が使えません");
+    if (session.current) return;
+    const current = {};
+    session.current = current;
+    setIsTracking(true);
+    setRemoteOpen(false);
+    setGpsStatus("位置情報を取得中…");
+    let sentAt = 0;
+    let busy = false;
+
+    const publish = (pos) => {
+      if (session.current !== current || busy || Date.now() - sentAt < 20_000) return;
+      if (Date.now() - pos.timestamp > 30_000) return;
+      const { latitude: lat, longitude: lng } = pos.coords;
+      setMyPos([lat, lng]);
+      busy = true;
+      sentAt = Date.now();
+      const input = { id: VAN_ID, name: "ほっとり芋", lat, lng, isOperating: true };
+      const send = query => client.graphql({ query, variables: { input }, authMode: "userPool" });
+      pending.current = (async () => {
+        try {
+          try {
+            await send(updateStore);
+          } catch (error) {
+            if (session.current !== current) return;
+            const res = await client.graphql({ query: getStore, variables: { id: VAN_ID }, authMode: "userPool" });
+            if (res.data.getStore || session.current !== current) throw error;
+            await send(createStore);
+          }
+          if (session.current === current) setGpsStatus("最終送信 " + new Date().toLocaleTimeString("ja-JP"));
+        } catch (error) {
+          console.error("位置送信エラー", error);
+          if (session.current === current) setGpsStatus("送信できません。再試行中です");
+        } finally {
+          busy = false;
+        }
+      })();
+    };
+    const failure = error => {
+      if (session.current !== current) return;
+      if (error.code === 1) {
+        stopTracking();
+        alert("位置情報の権限を許可してください。");
+      } else {
+        setGpsStatus("位置を再取得中です");
       }
     };
-  }, []);
+    const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 };
+    const watch = navigator.geolocation.watchPosition(publish, failure, options);
+    // 停車中も新しい測位結果を取得する。前回座標の再送で期限を延長しない。
+    const refresh = () => navigator.geolocation.getCurrentPosition(publish, failure, options);
+    const timer = setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    current.dispose = () => {
+      navigator.geolocation.clearWatch(watch);
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  };
 
+  useEffect(() => () => {
+    session.current?.dispose();
+    session.current = null;
+  }, []);
 
   return (
     <div style={{ position: "relative", height: "100vh", width: "100%" }}>
@@ -428,9 +314,13 @@ function AdminPage({ signOut }) {
       >
         <h2 style={{ margin: "0 0 5px 0", fontSize: "18px" }}>店主モード</h2>
 
-        <button
+        {gpsStatus && <div role="status">{gpsStatus}</div>}
+        {stopFailed && <div role="alert">停止を保存できません。再試行してください。</div>}
+        {remoteOpen && !stopFailed && <div>営業データあり。この端末では配信停止中です。
+          <button disabled={stopping} onClick={stopTracking}>営業終了</button></div>}
+        <button disabled={stopping}
           onClick={() => {
-            if (isTracking) {
+            if (isTracking || stopFailed) {
               stopTracking();
             } else {
               startTracking();
@@ -447,11 +337,14 @@ function AdminPage({ signOut }) {
             marginTop: "6px",
           }}
         >
-          {isTracking ? "🔴 配信停止" : "✅ 営業開始"}
+          {stopping ? "停止を保存中…" : stopFailed ? "営業終了を再試行" : isTracking ? "🔴 配信停止" : "✅ 営業開始"}
         </button>
 
         <button
-          onClick={signOut}
+          disabled={stopping}
+          onClick={async () => {
+            if ((!isTracking && !stopFailed && !remoteOpen) || await stopTracking()) signOut();
+          }}
           style={{
             width: "100%",
             marginTop: "10px",

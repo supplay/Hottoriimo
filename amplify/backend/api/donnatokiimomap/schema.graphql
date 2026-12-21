@@ -2,7 +2,7 @@ type Store
   @model
   @auth(rules: [
     { allow: public, operations: [read] },
-    { allow: private, operations: [read, create, update] }
+    { allow: groups, groups: ["StoreAdmins"], operations: [read, create, update] }
   ]) {
   id: ID!
   name: String
@@ -17,30 +17,10 @@ type Config
   @model
   @auth(rules: [
     { allow: public, operations: [read] },
-    { allow: private, operations: [read, create, update] }
+    { allow: groups, groups: ["StoreAdmins"], operations: [read, create, update] }
   ]) {
   id: ID!
   menuJson: String
   scheduleJson: String
   dummy: String
-}
-
-type UserPoint
-  @model
-  @auth(rules: [{ allow: owner }]) {
-  id: ID!
-  points: Int!
-}
-
-type UserSubscription
-  @model
-  @auth(rules: [
-    { allow: public, operations: [read, create, update, delete] },
-    { allow: private, operations: [read, create, update, delete] }
-  ]) {
-  id: ID!
-  userId: String!
-  subscription: String!
-  userLat: Float
-  userLng: Float
 }

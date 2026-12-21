@@ -1,3 +1,4 @@
+import { acceptStore, isLive } from "../location";
 import React, { useEffect, useRef, useState } from "react";
 import { generateClient } from "aws-amplify/api";
 import "@aws-amplify/ui-react/styles.css";
@@ -168,14 +169,11 @@ function MapAutoPan({ vanPos, userPos }) {
 }
 
 export default function CustomerPage() {
-  const clientRef = useRef(null);
-  if (!clientRef.current) {
-    clientRef.current = generateClient();
-  }
-  const client = clientRef.current;
-
-  const [vanPos, setVanPos] = useState(null);
-  const [vanHistory, setVanHistory] = useState([]);
+  const [client] = useState(() => generateClient());
+  const [{ store, history: vanHistory }, setLocation] = useState({ store: undefined, history: [] });
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const vanPos = isLive(store, now) ? store : null;
   const [userPos, setUserPos] = useState(null);
   const [showMenu, setShowMenu] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
@@ -184,54 +182,38 @@ export default function CustomerPage() {
   const [weatherPhrase, setWeatherPhrase] = useState("");
   const [config, setConfig] = useState({ menu: [], schedule: [] });
 
-  // iOS Safari (非PWA) のときホーム画面追加バナーを表示
-  const isIOSSafari = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
-  const showIOSBanner = isIOSSafari && !isStandalone;
-
-  const lastToggleAtRef = useRef(0);
-  const isMountedRef = useRef(true);
-
-
   useEffect(() => {
-    if (vanPos && vanPos.lat && vanPos.lng && vanPos.isOperating) {
-      setVanHistory((prev) => {
-        const now = Date.now();
-        const filtered = prev.filter((h) => now - h.timestamp < 60000);
-
-        if (filtered.length > 0) {
-          const last = filtered[filtered.length - 1];
-          if (
-            Math.abs(last.lat - vanPos.lat) < 0.00001 &&
-            Math.abs(last.lng - vanPos.lng) < 0.00001
-          ) {
-            return filtered;
-          }
-        }
-
-        return [
-          ...filtered,
-          { lat: vanPos.lat, lng: vanPos.lng, timestamp: now },
-        ];
-      });
-    }
-  }, [vanPos]);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-
-    const loadStoreAndConfig = async () => {
+    let active = true;
+    let revision = 0;
+    const receive = (value) => {
+      if (!active) return;
+      const time = Date.now();
+      setLoadFailed(false);
+      setNow(time);
+      setLocation(previous => acceptStore(previous, value, time));
+    };
+    const refresh = async () => {
+      setNow(Date.now());
+      if (document.hidden) return;
+      const request = ++revision;
       try {
-        const [storeRes, configRes] = await Promise.all([
-          client.graphql({ query: getStore, variables: { id: VAN_ID }, authMode: "apiKey" }),
-          client.graphql({ query: GET_CONFIG, variables: { id: CONFIG_ID }, authMode: "apiKey" }),
-        ]);
+        const res = await client.graphql({ query: getStore, variables: { id: VAN_ID }, authMode: "apiKey" });
+        if (request === revision) receive(res.data.getStore);
+      } catch (error) {
+        if (active && request === revision) setLoadFailed(true);
+        console.error("位置情報を取得できません", error);
+      }
+    };
+    refresh();
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const poll = setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
 
-        const store = storeRes?.data?.getStore;
-        if (store?.id === VAN_ID) {
-          setVanPos(store.isOperating ? store : null);
-        }
-
+    const loadConfig = async () => {
+      try {
+        const configRes = await client.graphql({ query: GET_CONFIG, variables: { id: CONFIG_ID }, authMode: "apiKey" });
+        if (!active) return;
         if (configRes?.data?.getConfig) {
           setConfig({
             menu: JSON.parse(configRes.data.getConfig.menuJson || "[]"),
@@ -243,7 +225,7 @@ export default function CustomerPage() {
       }
     };
 
-    loadStoreAndConfig();
+    loadConfig();
 
     console.log("🔵 店主位置購読を開始");
     const subShopObs = client.graphql({
@@ -253,21 +235,9 @@ export default function CustomerPage() {
 
     const subShop = subShopObs.subscribe({
       next: ({ data }) => {
-        console.log("📍 店主位置更新受信:", data);
-
-        if (!isMountedRef.current) return;
-
-        try {
-          const updated = data?.onUpdateStore;
-          if (!updated) return;
-
-          if (updated.id === VAN_ID && updated.isOperating) {
-            setVanPos(updated);
-          } else if (updated.id === VAN_ID && !updated.isOperating) {
-            setVanPos(null);
-          }
-        } catch (parseErr) {
-          console.error("🔴 店主位置の設定中にエラー:", parseErr);
+        if (active && data?.onUpdateStore?.id === VAN_ID) {
+          revision++;
+          receive(data.onUpdateStore);
         }
       },
       error: (err) => {
@@ -288,7 +258,7 @@ export default function CustomerPage() {
       next: ({ data }) => {
         console.log("⚙️ 設定更新受信:", data);
 
-        if (!isMountedRef.current) return;
+        if (!active) return;
 
         try {
           if (!data?.onUpdateConfig) return;
@@ -333,10 +303,14 @@ export default function CustomerPage() {
 
     return () => {
       console.log("🟠 CustomerPage クリーンアップ開始");
-      isMountedRef.current = false;
+      active = false;
+      clearInterval(clock);
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
       subShop.unsubscribe();
       subConfig.unsubscribe();
-      if (watchId) navigator.geolocation.clearWatch(watchId);
+      if (watchId != null) navigator.geolocation.clearWatch(watchId);
       console.log("🟠 CustomerPage クリーンアップ完了");
     };
   }, [client]);
@@ -478,7 +452,7 @@ export default function CustomerPage() {
         // Bedrockが失敗したらローカルのフレーズで代替
         setWeatherPhrase(buildWeatherMessage(telop, temp));
       }
-    } catch (err) {
+    } catch {
       setWeatherPhrase("通信よくなかったみたい。でも焼き芋は熱々やよ！");
     }
   };
@@ -492,32 +466,6 @@ export default function CustomerPage() {
         backgroundColor: "#fdf5e6",
       }}
     >
-      {showIOSBanner && (
-        <div
-          style={{
-            position: "fixed",
-            bottom: 80,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 9999998,
-            background: "#fff8f0",
-            border: "2px solid #ff7e5f",
-            borderRadius: 16,
-            padding: "10px 16px",
-            width: "min(90vw, 340px)",
-            boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
-            fontSize: "0.82rem",
-            color: "#333",
-            textAlign: "center",
-            lineHeight: 1.6,
-          }}
-        >
-          <span style={{ fontWeight: "bold", color: "#ff7e5f" }}>📱 iPhoneで通知を使うには</span>
-          <br />
-          下の共有ボタン（□↑）→「ホーム画面に追加」してアプリとして開いてね！
-        </div>
-      )}
-
       <div
         style={{
           position: "absolute",
@@ -554,7 +502,10 @@ export default function CustomerPage() {
             fontWeight: "bold",
           }}
         >
-          {vanPos ? "● 営業中バイ！" : "● お休み中バイ"}
+          {vanPos ? "● 営業中バイ！" : store === undefined ? (loadFailed ? "営業状況を取得できません" : "営業状況を確認中") :
+            store?.isOperating ? "● 位置情報の更新停止中" : "● お休み中バイ"}
+          {store?.isOperating && Number.isFinite(Date.parse(store.updatedAt)) &&
+            " 最終更新 " + new Date(store.updatedAt).toLocaleTimeString("ja-JP")}
         </div>
       </div>
 
@@ -626,7 +577,7 @@ export default function CustomerPage() {
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
 
         <MapAutoPan
-          vanPos={vanPos?.isOperating ? { lat: vanPos.lat, lng: vanPos.lng } : null}
+          vanPos={vanPos}
           userPos={userPos}
         />
 
@@ -640,7 +591,7 @@ export default function CustomerPage() {
           </Marker>
         )}
 
-        {vanHistory.map((h) => (
+        {vanPos && vanHistory.filter(h => now - h.timestamp < 60_000).map((h) => (
           <Marker
             key={h.timestamp}
             position={[h.lat, h.lng]}

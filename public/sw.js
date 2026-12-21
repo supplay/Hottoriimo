@@ -1,15 +1,12 @@
-// シンプルなPush通知ハンドラ
-self.addEventListener("push", (event) => {
-  const data = event.data.json();
-  self.registration.showNotification(data.title, {
-    body: data.body,
-    icon: "/icon-192.png",
-  });
-});
-
-self.addEventListener('notificationclick', function(event) {
-  event.notification.close();
-  event.waitUntil(
-    clients.openWindow('/')
-  );
+// Retire previously installed push workers on their next update.
+self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    try {
+      const subscription = await self.registration.pushManager?.getSubscription();
+      await subscription?.unsubscribe();
+    } finally {
+      await self.registration.unregister();
+    }
+  })());
 });

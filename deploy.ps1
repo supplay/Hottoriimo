@@ -1,6 +1,9 @@
-param([string]$AppId = "d3nlv05moq0vc5", [string]$Branch = "dev", [string]$Region = "ap-northeast-1")
+param([Parameter(Mandatory)][string]$AppId, [Parameter(Mandatory)][string]$Branch, [string]$Region = "ap-northeast-1")
 
-$root = "c:\Users\suppl\Desktop\donnatokiimo_map"
+$ErrorActionPreference = "Stop"
+$root = $PSScriptRoot
+npm.cmd --prefix $root run build
+if ($LASTEXITCODE) { throw "Build failed" }
 $distPath = "$root\dist"
 $zipPath = "$root\deploy_fs.zip"
 
@@ -9,6 +12,7 @@ $zipPath = "$root\deploy_fs.zip"
 #  assets/ サブディレクトリを認識できず 404 になるため)
 if (Test-Path $zipPath) { Remove-Item $zipPath }
 python "$root\make_zip.py"
+if ($LASTEXITCODE) { throw "Packaging failed" }
 Write-Host "zip created: $zipPath ($([Math]::Round((Get-Item $zipPath).Length/1KB)) KB)"
 
 $r = aws amplify create-deployment --app-id $AppId --branch-name $Branch --region $Region | ConvertFrom-Json

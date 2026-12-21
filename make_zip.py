@@ -1,9 +1,8 @@
 import zipfile
 import os
-import sys
-
-dist_dir = r"c:\Users\suppl\Desktop\donnatokiimo_map\dist"
-zip_path = r"c:\Users\suppl\Desktop\donnatokiimo_map\deploy_fs.zip"
+root = os.path.dirname(os.path.abspath(__file__))
+dist_dir = os.path.join(root, "dist")
+zip_path = os.path.join(root, "deploy_fs.zip")
 
 if os.path.exists(zip_path):
     os.remove(zip_path)

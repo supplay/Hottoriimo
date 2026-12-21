@@ -1,51 +1,6 @@
 /* eslint-disable */
 // this is an auto generated file. This will be overwritten
 
-export const onCreateUserPoint = /* GraphQL */ `
-  subscription OnCreateUserPoint(
-    $filter: ModelSubscriptionUserPointFilterInput
-    $owner: String
-  ) {
-    onCreateUserPoint(filter: $filter, owner: $owner) {
-      id
-      points
-      createdAt
-      updatedAt
-      owner
-      __typename
-    }
-  }
-`;
-export const onUpdateUserPoint = /* GraphQL */ `
-  subscription OnUpdateUserPoint(
-    $filter: ModelSubscriptionUserPointFilterInput
-    $owner: String
-  ) {
-    onUpdateUserPoint(filter: $filter, owner: $owner) {
-      id
-      points
-      createdAt
-      updatedAt
-      owner
-      __typename
-    }
-  }
-`;
-export const onDeleteUserPoint = /* GraphQL */ `
-  subscription OnDeleteUserPoint(
-    $filter: ModelSubscriptionUserPointFilterInput
-    $owner: String
-  ) {
-    onDeleteUserPoint(filter: $filter, owner: $owner) {
-      id
-      points
-      createdAt
-      updatedAt
-      owner
-      __typename
-    }
-  }
-`;
 export const onCreateStore = /* GraphQL */ `
   subscription OnCreateStore($filter: ModelSubscriptionStoreFilterInput) {
     onCreateStore(filter: $filter) {
@@ -127,54 +82,6 @@ export const onDeleteConfig = /* GraphQL */ `
       menuJson
       scheduleJson
       dummy
-      createdAt
-      updatedAt
-      __typename
-    }
-  }
-`;
-export const onCreateUserSubscription = /* GraphQL */ `
-  subscription OnCreateUserSubscription(
-    $filter: ModelSubscriptionUserSubscriptionFilterInput
-  ) {
-    onCreateUserSubscription(filter: $filter) {
-      id
-      userId
-      subscription
-      userLat
-      userLng
-      createdAt
-      updatedAt
-      __typename
-    }
-  }
-`;
-export const onUpdateUserSubscription = /* GraphQL */ `
-  subscription OnUpdateUserSubscription(
-    $filter: ModelSubscriptionUserSubscriptionFilterInput
-  ) {
-    onUpdateUserSubscription(filter: $filter) {
-      id
-      userId
-      subscription
-      userLat
-      userLng
-      createdAt
-      updatedAt
-      __typename
-    }
-  }
-`;
-export const onDeleteUserSubscription = /* GraphQL */ `
-  subscription OnDeleteUserSubscription(
-    $filter: ModelSubscriptionUserSubscriptionFilterInput
-  ) {
-    onDeleteUserSubscription(filter: $filter) {
-      id
-      userId
-      subscription
-      userLat
-      userLng
       createdAt
       updatedAt
       __typename
