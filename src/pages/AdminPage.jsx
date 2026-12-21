@@ -188,7 +188,7 @@ function AdminPage({ signOut }) {
         try {
           await client.graphql({
             query: updateStore,
-            variables: { input: { id: VAN_ID, isOperating: false, lat: null, lng: null } },
+            variables: { input: { id: VAN_ID, isOperating: false } },
             authMode: "userPool",
           });
           break;

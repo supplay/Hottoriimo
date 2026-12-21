@@ -5,7 +5,7 @@ export async function expireStore(update, table, now) {
     await update({
       TableName: table,
       Key: { id: { S: "KEI-VAN-001" } },
-      ConditionExpression: "#at <= :cutoff AND (#open = :yes OR attribute_type(#lat, :number) OR attribute_type(#lng, :number))",
+      ConditionExpression: "(#at <= :cutoff AND #open = :yes) OR (#open = :no AND (attribute_type(#lat, :number) OR attribute_type(#lng, :number)))",
       UpdateExpression: "SET #open = :no, #at = :now REMOVE #lat, #lng",
       ExpressionAttributeNames: {
         "#at": "updatedAt", "#open": "isOperating", "#lat": "lat", "#lng": "lng",

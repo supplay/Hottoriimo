@@ -9,7 +9,8 @@ test("期限切れの更新条件と座標消去を同一リクエストに含�
   assert.equal(await expireStore(input => { request = input; }, "Store", now), true);
   assert.equal(request.Key.id.S, "KEI-VAN-001");
   assert.equal(Date.parse(request.ExpressionAttributeValues[":cutoff"].S), now - MAX_AGE);
-  assert.match(request.ConditionExpression, /#at <= :cutoff AND/);
+  assert.match(request.ConditionExpression, /#at <= :cutoff AND #open = :yes/);
+  assert.match(request.ConditionExpression, /OR \(#open = :no AND/);
   assert.match(request.UpdateExpression, /REMOVE #lat, #lng/);
   assert.equal(request.ExpressionAttributeValues[":no"].BOOL, false);
 });
